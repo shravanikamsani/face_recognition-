@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.py[cod]
+models/
+known_faces/
+face_database.json
+.vs/
