@@ -5,3 +5,4 @@ models/
 known_faces/
 face_database.json
 .vs/
+attendance.xlsx

@@ -1,7 +1,10 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
+from unittest.mock import patch
+from openpyxl import load_workbook
 
 from face_recognition_app import (
     euclidean_distance,
@@ -66,6 +69,27 @@ class FaceRecognitionHelpersTests(unittest.TestCase):
             database_path.write_text(json.dumps(database), encoding="utf-8")
             with self.assertRaises(ValueError):
                 load_database(database_path)
+
+
+class AttendanceTests(unittest.TestCase):
+    def test_records_one_person_once_per_day(self):
+        from attendance_app import record_attendance
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            attendance_path = Path(temp_dir) / "attendance.xlsx"
+            with patch("attendance_app.ATTENDANCE_PATH", attendance_path):
+                first_recorded, first_time = record_attendance("Alex")
+                second_recorded, second_time = record_attendance("Alex")
+
+            self.assertTrue(first_recorded)
+            self.assertFalse(second_recorded)
+            self.assertEqual(first_time, second_time)
+
+            workbook = load_workbook(attendance_path)
+            sheet = workbook["Attendance"]
+            self.assertEqual(sheet["A2"].value, datetime.now().strftime("%Y-%m-%d"))
+            self.assertEqual(sheet["B2"].value, "Alex")
+            self.assertEqual(sheet["D2"].value, "Present")
 
 
 if __name__ == "__main__":

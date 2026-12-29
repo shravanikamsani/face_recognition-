@@ -83,3 +83,18 @@ consent and follow applicable privacy and biometric-data laws.
 ```powershell
 python -m unittest
 ```
+
+## Facial attendance website
+
+Install the web dependencies and start the local server:
+
+```powershell
+python -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe attendance_app.py
+```
+
+Open <http://127.0.0.1:5000> in a browser and allow webcam access.
+
+The page identifies a face and records one check-in per enrolled person per day.
+Attendance is stored in `attendance.xlsx` with date, name, check-in time, and
+status columns. Use **Download Excel** to save a copy.

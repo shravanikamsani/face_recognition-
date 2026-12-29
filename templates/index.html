@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Facial Attendance</title>
+  <style>
+    :root { --ink:#172033; --muted:#667085; --line:#e8edf5; --blue:#3d67ed; --green:#17a66a; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Arial, sans-serif; color:var(--ink); background:#f5f7fb; }
+    .layout { display:grid; grid-template-columns:230px minmax(0,1fr); min-height:100vh; }
+    aside { background:#fff; border-right:1px solid var(--line); padding:28px 20px; }
+    .brand { display:flex; align-items:center; gap:10px; font-weight:700; margin-bottom:38px; }
+    .brand-mark { width:38px; height:38px; border-radius:10px; display:grid; place-items:center; background:#edf2ff; color:var(--blue); }
+    nav a { display:block; padding:12px 14px; margin-bottom:6px; border-radius:9px; color:#5d6678; text-decoration:none; }
+    nav a.active { background:#edf2ff; color:var(--blue); font-weight:700; }
+    main { padding:28px 36px 40px; }
+    header { display:flex; align-items:center; justify-content:space-between; margin-bottom:24px; }
+    h1 { margin:0 0 5px; font-size:26px; }
+    .date { color:var(--muted); font-size:14px; }
+    .download { border:1px solid var(--line); background:#fff; border-radius:9px; padding:10px 14px; color:var(--ink); text-decoration:none; }
+    .stats { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:16px; margin-bottom:18px; }
+    .stat { background:#fff; border:1px solid var(--line); border-radius:14px; padding:18px 20px; }
+    .stat-label { color:var(--muted); font-size:13px; }
+    .stat-value { font-size:25px; font-weight:700; margin-top:8px; }
+    .grid { display:grid; grid-template-columns:minmax(360px,1.15fr) minmax(300px,.85fr); gap:18px; }
+    .card { background:#fff; border:1px solid var(--line); border-radius:14px; padding:20px; }
+    .card h2 { margin:0 0 16px; font-size:16px; }
+    .camera { position:relative; width:100%; aspect-ratio:16/10; overflow:hidden; border-radius:11px; background:#111827; }
+    video, canvas { position:absolute; width:100%; height:100%; object-fit:cover; }
+    canvas { display:none; }
+    .scan { position:absolute; inset:16%; border:2px solid rgba(255,255,255,.75); border-radius:18px; pointer-events:none; }
+    .controls { display:flex; gap:10px; margin-top:14px; }
+    button { border:0; border-radius:9px; padding:11px 16px; font-weight:700; cursor:pointer; }
+    #scanButton { background:var(--blue); color:#fff; flex:1; }
+    #startButton { background:#edf2ff; color:var(--blue); }
+    button:disabled { opacity:.55; cursor:not-allowed; }
+    .message { min-height:42px; margin-top:12px; border-radius:9px; padding:12px; background:#f8fafc; color:var(--muted); font-size:14px; }
+    .message.success { background:#ecfdf3; color:#067647; }
+    .message.error { background:#fff1f1; color:#b42318; }
+    table { width:100%; border-collapse:collapse; }
+    th { text-align:left; color:var(--muted); font-size:12px; padding:10px 8px; border-bottom:1px solid var(--line); }
+    td { padding:12px 8px; border-bottom:1px solid var(--line); font-size:13px; }
+    .status { color:var(--green); background:#ecfdf3; border-radius:20px; padding:5px 9px; font-weight:700; }
+    .empty { color:var(--muted); padding:24px 8px; text-align:center; }
+    @media (max-width:900px) { .layout { grid-template-columns:1fr; } aside { display:none; } main { padding:20px; } .grid { grid-template-columns:1fr; } }
+  </style>
+</head>
+<body>
+  <div class="layout">
+    <aside>
+      <div class="brand"><div class="brand-mark">FA</div><span>Face Attendance</span></div>
+      <nav><a class="active" href="#">Dashboard</a></nav>
+    </aside>
+    <main>
+      <header>
+        <div><h1>Attendance Dashboard</h1><div class="date" id="today"></div></div>
+        <a class="download" href="/download">Download Excel</a>
+      </header>
+      <section class="stats">
+        <div class="stat"><div class="stat-label">Present today</div><div class="stat-value" id="presentCount">{{ present_count }}</div></div>
+        <div class="stat"><div class="stat-label">Enrolled people</div><div class="stat-value">{{ total_count }}</div></div>
+        <div class="stat"><div class="stat-label">Recognition limit</div><div class="stat-value">{{ threshold }}</div></div>
+      </section>
+      <section class="grid">
+        <div class="card">
+          <h2>Face check-in</h2>
+          <div class="camera"><video id="video" autoplay playsinline></video><canvas id="canvas"></canvas><div class="scan"></div></div>
+          <div class="controls">
+            <button id="startButton" type="button">Start camera</button>
+            <button id="scanButton" type="button" disabled>Scan face</button>
+          </div>
+          <div class="message" id="message">Allow camera access, then scan your face.</div>
+        </div>
+        <div class="card">
+          <h2>Today's attendance</h2>
+          <table>
+            <thead><tr><th>Name</th><th>Time</th><th>Status</th></tr></thead>
+            <tbody id="attendanceBody">
+              {% for record in records %}
+              <tr><td>{{ record.name }}</td><td>{{ record.time }}</td><td><span class="status">{{ record.status }}</span></td></tr>
+              {% else %}
+              <tr><td class="empty" colspan="3">No check-ins yet today</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+  </div>
+  <script>
+    const video = document.getElementById("video");
+    const canvas = document.getElementById("canvas");
+    const scanButton = document.getElementById("scanButton");
+    const startButton = document.getElementById("startButton");
+    const message = document.getElementById("message");
+    let stream = null;
+
+    document.getElementById("today").textContent = new Intl.DateTimeFormat("en", { weekday:"long", year:"numeric", month:"long", day:"numeric" }).format(new Date());
+
+    function showMessage(text, type="") {
+      message.textContent = text;
+      message.className = "message " + type;
+    }
+
+    startButton.addEventListener("click", async () => {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode:"user" }, audio:false });
+        video.srcObject = stream;
+        await video.play();
+        scanButton.disabled = false;
+        showMessage("Camera ready. Position one face inside the frame.");
+      } catch (error) {
+        showMessage("Camera unavailable. Allow webcam access and reload.", "error");
+      }
+    });
+
+    scanButton.addEventListener("click", async () => {
+      if (!video.videoWidth) return;
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+      canvas.getContext("2d").drawImage(video, 0, 0);
+      scanButton.disabled = true;
+      showMessage("Scanning...");
+      try {
+        const response = await fetch("/api/check-in", {
+          method:"POST",
+          headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({ image: canvas.toDataURL("image/jpeg", 0.9) })
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || "Recognition failed.");
+        showMessage(result.recorded ? result.name + " checked in at " + result.time : result.name + " already checked in at " + result.time, "success");
+        refreshAttendance();
+      } catch (error) {
+        showMessage(error.message, "error");
+      } finally {
+        scanButton.disabled = false;
+      }
+    });
+
+    async function refreshAttendance() {
+      const response = await fetch("/api/attendance");
+      const data = await response.json();
+      document.getElementById("presentCount").textContent = data.records.length;
+      const body = document.getElementById("attendanceBody");
+      if (!data.records.length) return;
+      body.innerHTML = data.records.map(record =>
+        "<tr><td>" + escapeHtml(record.name) + "</td><td>" + escapeHtml(record.time) +
+        '</td><td><span class="status">' + escapeHtml(record.status) + "</span></td></tr>"
+      ).reverse().join("");
+    }
+
+    function escapeHtml(value) {
+      const div = document.createElement("div");
+      div.textContent = value;
+      return div.innerHTML;
+    }
+  </script>
+</body>
+</html>

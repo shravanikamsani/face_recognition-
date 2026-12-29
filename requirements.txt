@@ -1,2 +1,4 @@
 dlib
 opencv-python
+Flask
+openpyxl
