@@ -1,4 +1,5 @@
 import base64
+import binascii
 from datetime import datetime
 from pathlib import Path
 
@@ -20,15 +21,64 @@ app = Flask(__name__)
 
 engine = None
 database = None
+eye_detector = None
+
+
+def has_blink(eye_states):
+    saw_open_eyes = False
+    saw_closed_eyes = False
+    for eyes_open in eye_states:
+        if eyes_open:
+            if saw_closed_eyes:
+                return True
+            saw_open_eyes = True
+        elif saw_open_eyes:
+            saw_closed_eyes = True
+    return False
 
 
 def initialize():
-    global engine, database
+    global engine, database, eye_detector
     if engine is not None:
         return
-    engine = FaceEngine(MODELS_DIR)
-    database = load_database(DATABASE_PATH)
+    new_engine = FaceEngine(MODELS_DIR)
+    new_database = load_database(DATABASE_PATH)
+    new_eye_detector = cv2.CascadeClassifier(
+        str(Path(cv2.data.haarcascades) / "haarcascade_eye.xml")
+    )
+    if new_eye_detector.empty():
+        raise RuntimeError("Could not load OpenCV's eye-detection model.")
     ensure_workbook()
+    engine = new_engine
+    database = new_database
+    eye_detector = new_eye_detector
+
+
+def decode_image(encoded):
+    if not isinstance(encoded, str):
+        raise ValueError("Invalid image data.")
+    if "," in encoded:
+        encoded = encoded.split(",", 1)[1]
+    image_bytes = base64.b64decode(encoded, validate=True)
+    image_array = np.frombuffer(image_bytes, dtype=np.uint8)
+    bgr_image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
+    if bgr_image is None:
+        raise ValueError("Could not decode image.")
+    return bgr_image, cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB)
+
+
+def eyes_are_open(gray_image, rectangle):
+    left = max(0, rectangle.left())
+    top = max(0, rectangle.top())
+    right = min(gray_image.shape[1], rectangle.right())
+    bottom = min(gray_image.shape[0], top + int((rectangle.bottom() - top) * 0.65))
+    eye_region = gray_image[top:bottom, left:right]
+    if eye_region.size == 0:
+        return False
+    detected_eyes = eye_detector.detectMultiScale(
+        eye_region, scaleFactor=1.1, minNeighbors=4, minSize=(12, 12)
+    )
+    return len(detected_eyes) > 0
 
 
 def ensure_workbook():
@@ -109,29 +159,34 @@ def check_in():
     from flask import request
 
     payload = request.get_json(silent=True)
-    if not payload or "image" not in payload:
-        return jsonify({"error": "No image was provided."}), 400
+    images = payload.get("images") if isinstance(payload, dict) else None
+    if not isinstance(images, list) or not 3 <= len(images) <= 40:
+        return jsonify({"error": "Capture a short sequence while blinking, then try again."}), 400
 
-    encoded = payload["image"]
-    if "," in encoded:
-        encoded = encoded.split(",", 1)[1]
     try:
-        image_bytes = base64.b64decode(encoded)
-        image_array = np.frombuffer(image_bytes, dtype=np.uint8)
-        bgr_image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
-        if bgr_image is None:
-            raise ValueError("Could not decode image.")
-        rgb_image = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2RGB)
-    except Exception:
+        eye_states = []
+        open_eye_descriptors = []
+        for encoded in images:
+            bgr_image, rgb_image = decode_image(encoded)
+            faces = engine.describe_faces(rgb_image)
+            if not faces:
+                return jsonify({"error": "Keep your face in view and try again."}), 404
+            if len(faces) > 1:
+                return jsonify({"error": "Check in one person at a time."}), 400
+
+            rectangle, descriptor = faces[0]
+            gray_image = cv2.cvtColor(bgr_image, cv2.COLOR_BGR2GRAY)
+            eyes_open = eyes_are_open(gray_image, rectangle)
+            eye_states.append(eyes_open)
+            if eyes_open:
+                open_eye_descriptors.append(descriptor)
+    except (ValueError, binascii.Error):
         return jsonify({"error": "The captured image is invalid."}), 400
 
-    faces = engine.describe_faces(rgb_image)
-    if not faces:
-        return jsonify({"error": "No face detected. Move closer and try again."}), 404
-    if len(faces) > 1:
-        return jsonify({"error": "More than one face detected. Check in one person at a time."}), 400
+    if not has_blink(eye_states):
+        return jsonify({"error": "Blink once while looking at the camera, then try again."}), 400
 
-    name, distance = identify_face(faces[0][1], database, 0.6)
+    name, distance = identify_face(open_eye_descriptors[-1], database, 0.6)
     if name == "Unknown":
         return jsonify({"error": "Face not recognized.", "distance": round(distance, 3)}), 404
 

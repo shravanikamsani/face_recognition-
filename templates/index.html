@@ -70,7 +70,7 @@
             <button id="startButton" type="button">Start camera</button>
             <button id="scanButton" type="button" disabled>Scan face</button>
           </div>
-          <div class="message" id="message">Allow camera access, then scan your face.</div>
+          <div class="message" id="message">Allow camera access, then scan and blink once.</div>
         </div>
         <div class="card">
           <h2>Today's attendance</h2>
@@ -109,7 +109,7 @@
         video.srcObject = stream;
         await video.play();
         scanButton.disabled = false;
-        showMessage("Camera ready. Position one face inside the frame.");
+        showMessage("Camera ready. Position one face inside the frame, then scan and blink once.");
       } catch (error) {
         showMessage("Camera unavailable. Allow webcam access and reload.", "error");
       }
@@ -119,14 +119,19 @@
       if (!video.videoWidth) return;
       canvas.width = video.videoWidth;
       canvas.height = video.videoHeight;
-      canvas.getContext("2d").drawImage(video, 0, 0);
       scanButton.disabled = true;
-      showMessage("Scanning...");
+      showMessage("Look at the camera and blink once...");
       try {
+        const images = [];
+        for (let frame = 0; frame < 18; frame += 1) {
+          canvas.getContext("2d").drawImage(video, 0, 0);
+          images.push(canvas.toDataURL("image/jpeg", 0.8));
+          await new Promise(resolve => setTimeout(resolve, 150));
+        }
         const response = await fetch("/api/check-in", {
           method:"POST",
           headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({ image: canvas.toDataURL("image/jpeg", 0.9) })
+          body:JSON.stringify({ images })
         });
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || "Recognition failed.");

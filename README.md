@@ -94,6 +94,10 @@ python -m pip install -r requirements.txt
 ```
 
 Open <http://127.0.0.1:5000> in a browser and allow webcam access.
+For each check-in, press **Scan face** and blink once while looking at the
+camera. The app checks for an open-closed-open eye sequence before recognizing
+the face and recording attendance. This is a basic blink check, not protection
+against replayed video or other advanced spoofing.
 
 The page identifies a face and records one check-in per enrolled person per day.
 Attendance is stored in `attendance.xlsx` with date, name, check-in time, and
